@@ -12,7 +12,7 @@
     "demo:import": "tsx scripts/demo-import.ts"
   },
   "dependencies": {
-    "next": "^15.5.19",
+    "next": "^15.5.29",
     "openai": "^4.77.0",
     "react": "19.0.0",
     "react-dom": "19.0.0"
@@ -28,6 +28,11 @@
     "jsdom": "^29.1.1",
     "tsx": "^4.22.4",
     "typescript": "^5.7.0",
-    "vitest": "^4.1.9"
+    "vitest": "^4.1.12"
+  },
+  "overrides": {
+    "next": {
+      "postcss": "^8.5.35"
+    }
   }
 }
