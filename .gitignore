@@ -15,3 +15,6 @@
 
 # local claude config
 .claude/
+
+# typescript incremental build info
+*.tsbuildinfo
