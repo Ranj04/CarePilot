@@ -2,6 +2,30 @@ import type OpenAI from "openai";
 import { contextRecall, relate, capture } from "./memory";
 import type { MemoryEvent } from "./types";
 
+const RECALL_KINDS = new Set([
+  "Patient",
+  "Symptom",
+  "Condition",
+  "Medication",
+  "MoodEntry",
+  "Session",
+]);
+const REMEMBER_KINDS = new Set([
+  "Symptom",
+  "Condition",
+  "Medication",
+  "MoodEntry",
+  "Session",
+]);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function validBoundedString(value: unknown, maxLength: number): value is string {
+  return typeof value === "string" && value.length <= maxLength;
+}
+
 export const TOOL_SCHEMAS: OpenAI.Chat.ChatCompletionTool[] = [
   {
     type: "function",
@@ -84,8 +108,18 @@ export async function dispatchTool(
   patientId: string,
 ): Promise<string> {
   if (name === "recall_context") {
+    if (typeof args.query !== "string" || !args.query.trim() || args.query.length > 500) {
+      return "Error: recall_context requires a non-empty query of at most 500 characters.";
+    }
+    if (
+      args.kinds !== undefined &&
+      (!Array.isArray(args.kinds) ||
+        !args.kinds.every((kind) => typeof kind === "string" && RECALL_KINDS.has(kind)))
+    ) {
+      return "Error: recall_context kinds were invalid.";
+    }
     const chunks = await contextRecall(
-      args.query as string,
+      args.query,
       patientId,
       args.kinds as string[] | undefined,
     );
@@ -96,8 +130,18 @@ export async function dispatchTool(
   }
 
   if (name === "find_related") {
+    if (
+      typeof args.memoryId !== "string" ||
+      !args.memoryId.trim() ||
+      args.memoryId.length > 200
+    ) {
+      return "Error: find_related requires a non-empty memoryId of at most 200 characters.";
+    }
+    if (args.rel !== undefined && typeof args.rel !== "string") {
+      return "Error: find_related rel must be a string.";
+    }
     const relations = await relate(
-      args.memoryId as string,
+      args.memoryId,
       patientId,
       args.rel as string | undefined,
     );
@@ -106,6 +150,28 @@ export async function dispatchTool(
   }
 
   if (name === "remember") {
+    if (!Array.isArray(args.events) || args.events.length > 10) {
+      return "Error: remember events must be an array with at most 10 items.";
+    }
+
+    const validEvents = args.events.every((event) => {
+      if (!isRecord(event)) return false;
+      if (typeof event.kind !== "string" || !REMEMBER_KINDS.has(event.kind)) return false;
+      if (!validBoundedString(event.label, 100)) return false;
+      if (!validBoundedString(event.text, 1000)) return false;
+      if (event.relations === undefined) return true;
+      if (!Array.isArray(event.relations) || event.relations.length > 10) return false;
+      return event.relations.every(
+        (relation) =>
+          isRecord(relation) &&
+          validBoundedString(relation.rel, 100) &&
+          validBoundedString(relation.toLabel, 100),
+      );
+    });
+    if (!validEvents) {
+      return "Error: remember events were invalid.";
+    }
+
     const events = args.events as MemoryEvent[];
     const ids = await capture(events, patientId);
     return `Stored ${ids.length} memory node(s).`;
