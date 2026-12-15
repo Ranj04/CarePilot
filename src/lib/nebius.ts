@@ -3,10 +3,12 @@ import OpenAI from "openai";
 let _client: OpenAI | null = null;
 
 export function getClient(): OpenAI {
+  const apiKey = process.env.NEBIUS_API_KEY?.trim();
+  if (!apiKey) throw new Error("NEBIUS_API_KEY is not set");
   if (!_client) {
     _client = new OpenAI({
       baseURL: process.env.NEBIUS_BASE_URL ?? "https://api.tokenfactory.nebius.com/v1/",
-      apiKey: process.env.NEBIUS_API_KEY ?? "",
+      apiKey,
     });
   }
   return _client;

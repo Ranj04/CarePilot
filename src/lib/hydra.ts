@@ -2,11 +2,12 @@ import type { MemoryNode, RecalledChunk, GraphRelation } from "./types";
 import { traceOp } from "./trace";
 
 const BASE = (process.env.HYDRADB_BASE_URL ?? "https://api.hydradb.com").replace(/\/$/, "");
-const KEY = process.env.HYDRADB_API_KEY ?? "";
 const TENANT = process.env.HYDRADB_TENANT_ID ?? "default-tenant";
 
 function authHeaders(): Record<string, string> {
-  return { Authorization: `Bearer ${KEY}`, "API-Version": "2", "Content-Type": "application/json" };
+  const key = process.env.HYDRADB_API_KEY?.trim();
+  if (!key) throw new Error("HYDRADB_API_KEY is not set");
+  return { Authorization: `Bearer ${key}`, "API-Version": "2", "Content-Type": "application/json" };
 }
 
 // For endpoints that return {success, ...} (add_memory)
@@ -16,7 +17,16 @@ async function hPost(path: string, body: unknown): Promise<unknown> {
     headers: authHeaders(),
     body: JSON.stringify(body),
   });
-  const json = (await res.json()) as { success: boolean; message?: string; [k: string]: unknown };
+  if (!res.ok) {
+    const detail = await res.text().then((text) => text.slice(0, 200));
+    throw new Error(`HydraDB ${path} ${res.status}: ${detail}`);
+  }
+  let json: { success: boolean; message?: string; [key: string]: unknown };
+  try {
+    json = (await res.json()) as typeof json;
+  } catch (error) {
+    throw new Error(`HydraDB ${path}: invalid JSON response`, { cause: error });
+  }
   if (!json.success) throw new Error(`HydraDB ${path}: ${json.message ?? JSON.stringify(json)}`);
   return json;
 }
