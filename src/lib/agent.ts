@@ -100,17 +100,11 @@ export async function runAgent(
             };
           }
 
-          try {
-            const result = await dispatchTool(toolCall.function.name, args, patientId);
-            return { role: "tool" as const, tool_call_id: toolCall.id, content: result };
-          } catch (error) {
-            console.error(`[agent] tool failed: ${toolCall.function.name}`, error);
-            return {
-              role: "tool" as const,
-              tool_call_id: toolCall.id,
-              content: "Error: tool failed.",
-            };
-          }
+          // A failing memory call (HydraDB down, bad key) fails the turn: the
+          // route returns 502 rather than letting the model answer without
+          // the patient's history (e.g. a missed allergy).
+          const result = await dispatchTool(toolCall.function.name, args, patientId);
+          return { role: "tool" as const, tool_call_id: toolCall.id, content: result };
         }),
       );
 

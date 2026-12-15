@@ -67,22 +67,11 @@ describe("runAgent tool failures", () => {
     errorSpy.mockRestore();
   });
 
-  it("turns a throwing tool into a tool error and completes the turn", async () => {
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    mocks.create
-      .mockResolvedValueOnce(toolCallResponse(JSON.stringify({ query: "cough" })))
-      .mockResolvedValueOnce(finalResponse("Still completed"));
-    mocks.dispatchTool.mockRejectedValueOnce(new Error("tool internals"));
+  it("fails the turn when a tool throws instead of answering without memory", async () => {
+    mocks.create.mockResolvedValueOnce(toolCallResponse(JSON.stringify({ query: "cough" })));
+    mocks.dispatchTool.mockRejectedValueOnce(new Error("HydraDB down"));
 
-    const result = await runAgent("hello", "patient-2");
-
-    expect(result.reply).toBe("Still completed");
-    const secondRequest = mocks.create.mock.calls[1][0];
-    expect(secondRequest.messages).toContainEqual(expect.objectContaining({
-      role: "tool",
-      content: "Error: tool failed.",
-    }));
-    expect(errorSpy).toHaveBeenCalled();
-    errorSpy.mockRestore();
+    await expect(runAgent("hello", "patient-2")).rejects.toThrow("HydraDB down");
+    expect(mocks.create).toHaveBeenCalledTimes(1);
   });
 });
