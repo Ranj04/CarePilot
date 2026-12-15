@@ -8,7 +8,7 @@ CarePilot is a demo app with no login. Anyone who can reach the server can read 
 
 ## Run it
 
-Requires Node 20.19+, 22.13+ or 24+ (see `engines` in `package.json`; CI uses Node 22).
+Requires Node 22.13+ or 24+ (see `engines` in `package.json`; CI uses Node 22).
 
 ```bash
 cp .env.example .env.local

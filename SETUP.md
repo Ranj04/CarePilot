@@ -19,7 +19,7 @@ Target: ~20–30 minutes. Get every key and account ready so Claude Code never s
 
 ## 2. Local tools
 
-- **Node.js 20+** and **npm** (`node -v` to check).
+- **Node.js 22.13+** (or 24+) and **npm** (`node -v` to check).
 - **Claude Code** installed and authenticated (`claude` runs from your terminal).
 - A code editor (VS Code or similar).
 - **Chrome** for the demo (Web Speech API voice works best there).
