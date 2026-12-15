@@ -8,7 +8,7 @@ CarePilot is a demo app with no login. Anyone who can reach the server can read 
 
 ## Run it
 
-Requires Node 20 or newer (CI uses Node 22).
+Requires Node 20.19+, 22.13+ or 24+ (see `engines` in `package.json`; CI uses Node 22).
 
 ```bash
 cp .env.example .env.local
@@ -92,7 +92,7 @@ Limits (no auth, so these are the only guard rails):
 - Request bodies: 256 KB for `/api/chat`, 64 KB for seed and init, 512 KB for `/api/import-records`; malformed JSON or bad fields return 400, oversized bodies 413.
 - `patientId`: 1 to 64 characters, no whitespace or control characters. `message`: 1 to 2000 characters. `history`: only `user`/`assistant` turns are kept, the last 20, each cut to 4000 characters.
 - FHIR import: at most 200 bundle entries.
-- Rate limits per client IP per minute: chat 20, seed 10, init 10, import 5. Over the limit returns 429 with `Retry-After`. The limiter is in memory, so it is per server instance and resets on restart.
+- Rate limits per client IP per minute: chat 20, seed 10, init 10, import 5. Over the limit returns 429 with `Retry-After`. The limiter is in memory, so it is per server instance and resets on restart. It identifies clients by the first `X-Forwarded-For` (or `X-Real-IP`) value, so it only holds up behind a proxy that sets that header itself, such as Vercel; on a directly exposed server a client can spoof it.
 - Upstream HydraDB/Nebius errors are logged on the server; clients get a generic error message.
 
 ## File layout
