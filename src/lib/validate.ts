@@ -9,6 +9,37 @@ export class RequestBodyError extends Error {
   }
 }
 
+// Reads the body chunk by chunk and stops as soon as it passes maxBytes, so a
+// chunked request without Content-Length can't buffer an unbounded body.
+async function readBodyText(req: Request, maxBytes: number): Promise<string> {
+  if (!req.body) return "";
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw new RequestBodyError("Request body too large", 413);
+      }
+      chunks.push(value);
+    }
+  } catch (error) {
+    if (error instanceof RequestBodyError) throw error;
+    throw new RequestBodyError("Invalid JSON body", 400);
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+}
+
 export async function readJsonObject(
   req: Request,
   maxBytes: number,
@@ -21,16 +52,7 @@ export async function readJsonObject(
     }
   }
 
-  let text: string;
-  try {
-    text = await req.text();
-  } catch {
-    throw new RequestBodyError("Invalid JSON body", 400);
-  }
-
-  if (new TextEncoder().encode(text).byteLength > maxBytes) {
-    throw new RequestBodyError("Request body too large", 413);
-  }
+  const text = await readBodyText(req, maxBytes);
 
   let value: unknown;
   try {
