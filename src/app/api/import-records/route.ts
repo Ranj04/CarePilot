@@ -1,9 +1,15 @@
 import { NextResponse } from "next/server";
 import { capture } from "@/lib/memory";
 import { parseFhirBundle, type FhirBundle } from "@/lib/fhir-import";
-import { drainOps } from "@/lib/trace";
+import { checkRateLimit } from "@/lib/rate-limit";
+import { collectOps } from "@/lib/trace";
 import type { EdgeRel, MemoryEvent } from "@/lib/types";
+import { readJsonObject, readPatientId, RequestBodyError } from "@/lib/validate";
 import sampleBundle from "../../../../data/sample-fhir-bundle.json";
+
+const MAX_BODY_BYTES = 512 * 1024;
+const MAX_BUNDLE_ENTRIES = 200;
+const MAX_IMPORT_PATIENTS = 1000;
 
 // In-memory idempotency: which (patient, node) keys we've already imported, plus
 // a version that bumps on every import. Reusing the stable per-(kind,label) key
@@ -11,17 +17,46 @@ import sampleBundle from "../../../../data/sample-fhir-bundle.json";
 // restart, which is fine for the demo.
 const importState = new Map<string, { version: number; keys: Set<string> }>();
 
-type ImportBody = { patientId?: string; bundle?: FhirBundle };
-
 export async function POST(req: Request): Promise<NextResponse> {
-  const body = (await req.json().catch(() => ({}))) as ImportBody;
-  const patientId = body.patientId ?? "imported-patient";
+  const rateLimit = checkRateLimit("import-records", req, 5);
+  if (rateLimit.limited) {
+    return NextResponse.json(
+      { ok: false, error: "Too many requests" },
+      { status: 429, headers: { "Retry-After": String(rateLimit.retryAfter) } },
+    );
+  }
+
+  let body: Record<string, unknown>;
+  let patientId: string;
+  try {
+    body = await readJsonObject(req, MAX_BODY_BYTES);
+    patientId = readPatientId(body, "imported-patient");
+  } catch (error) {
+    if (error instanceof RequestBodyError) {
+      return NextResponse.json(
+        { ok: false, error: error.message },
+        { status: error.status },
+      );
+    }
+    console.error("[import-records] request parsing failed", error);
+    return NextResponse.json(
+      { ok: false, error: "Invalid JSON body" },
+      { status: 400 },
+    );
+  }
+
   // Default to the bundled sample; a caller may pass their own (e.g. tests).
-  const bundle = body.bundle ?? (sampleBundle as FhirBundle);
+  const bundle = (body.bundle ?? sampleBundle) as FhirBundle;
 
   // Validate BEFORE any write — a malformed bundle must not partially corrupt.
   if (!bundle || bundle.resourceType !== "Bundle" || !Array.isArray(bundle.entry)) {
     return NextResponse.json({ ok: false, error: "Invalid FHIR bundle" }, { status: 400 });
+  }
+  if (bundle.entry.length > MAX_BUNDLE_ENTRIES) {
+    return NextResponse.json(
+      { ok: false, error: `FHIR bundle cannot exceed ${MAX_BUNDLE_ENTRIES} entries` },
+      { status: 413 },
+    );
   }
 
   const records = parseFhirBundle(bundle);
@@ -48,24 +83,37 @@ export async function POST(req: Request): Promise<NextResponse> {
   const allEvents: MemoryEvent[] = [patientEvent, ...records.events];
 
   // Idempotency: skip anything already imported for this patient; bump version.
-  const state = importState.get(patientId) ?? { version: 0, keys: new Set<string>() };
+  const previous = importState.get(patientId);
+  const state = {
+    version: previous?.version ?? 0,
+    keys: new Set(previous?.keys ?? []),
+  };
   state.version += 1;
   const keyOf = (e: MemoryEvent) => `${e.kind}:${e.label.toLowerCase()}`;
   const newEvents = allEvents.filter((e) => !state.keys.has(keyOf(e)));
 
-  drainOps(); // isolate this import's trace ops
+  let memoryOps;
   try {
-    if (newEvents.length) await capture(newEvents, patientId);
+    const collected = await collectOps(async () => {
+      if (newEvents.length) await capture(newEvents, patientId);
+    });
+    memoryOps = collected.ops.map((op) => ({
+      ...op,
+      detail: `[fhir-import] ${op.detail}`,
+    }));
   } catch (error) {
-    const detail = error instanceof Error ? error.message : "Unknown error";
-    console.error("[import-records]", detail);
-    return NextResponse.json({ ok: false, error: detail }, { status: 502 });
+    console.error("[import-records]", error);
+    return NextResponse.json(
+      { ok: false, error: "Upstream service error" },
+      { status: 502 },
+    );
   }
   for (const e of newEvents) state.keys.add(keyOf(e));
+  if (!importState.has(patientId) && importState.size >= MAX_IMPORT_PATIENTS) {
+    const oldestPatientId = importState.keys().next().value as string | undefined;
+    if (oldestPatientId !== undefined) importState.delete(oldestPatientId);
+  }
   importState.set(patientId, state);
-
-  // Tag the write ops with fhir-import provenance for the trace panel.
-  const memoryOps = drainOps().map((o) => ({ ...o, detail: `[fhir-import] ${o.detail}` }));
 
   return NextResponse.json({
     ok: true,

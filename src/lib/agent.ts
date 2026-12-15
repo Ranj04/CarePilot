@@ -1,7 +1,7 @@
 import type OpenAI from "openai";
 import { getClient, MODEL } from "./nebius";
 import { TOOL_SCHEMAS, dispatchTool } from "./tools";
-import { drainOps } from "./trace";
+import { collectOps } from "./trace";
 import type { ChatTurn, MemoryOp } from "./contract";
 
 const SYSTEM_PROMPT = `You are CarePilot, a warm and concise personal health companion with persistent memory.
@@ -37,23 +37,83 @@ export async function runAgent(
   history: ChatTurn[] = [],
 ): Promise<{ reply: string; memoryOps: MemoryOp[] }> {
   const client = getClient();
-  drainOps(); // clear buffer for this turn
+  const { result: reply, ops } = await collectOps(async () => {
+    const messages: OpenAI.Chat.ChatCompletionMessageParam[] = [
+      { role: "system", content: SYSTEM_PROMPT },
+      ...history.map((turn) => ({ role: turn.role, content: turn.content })),
+      { role: "user", content: message },
+    ];
 
-  const messages: OpenAI.Chat.ChatCompletionMessageParam[] = [
-    { role: "system", content: SYSTEM_PROMPT },
-    ...history.map((t) => ({ role: t.role, content: t.content })),
-    { role: "user", content: message },
-  ];
+    let rounds = 0;
+    const MAX_ROUNDS = 4;
 
-  let rounds = 0;
-  const MAX_ROUNDS = 4;
+    while (rounds < MAX_ROUNDS) {
+      const response = await client.chat.completions.create({
+        model: MODEL,
+        messages,
+        tools: TOOL_SCHEMAS,
+        tool_choice: "auto",
+        max_tokens: 512,
+        temperature: 0.6,
+        top_p: 0.9,
+        // @ts-expect-error Nebius-specific sampling param passed through extra body
+        top_k: 50,
+      });
 
-  while (rounds < MAX_ROUNDS) {
-    const response = await client.chat.completions.create({
+      const choice = response.choices[0];
+      const assistantMsg = choice.message;
+      messages.push(assistantMsg);
+
+      if (choice.finish_reason !== "tool_calls" || !assistantMsg.tool_calls?.length) {
+        const content = assistantMsg.content ?? "";
+        const isInternalLeak = /no further actions|functions were called|required parameters|task (is )?complete|tool calls/i.test(content) || !content.trim();
+        if (isInternalLeak) {
+          messages.push({ role: "user", content: "Please reply directly to the patient in plain, warm English based on what you found." });
+          const forced = await client.chat.completions.create({ model: MODEL, messages, max_tokens: 512, temperature: 0.6 });
+          return forced.choices[0].message.content ?? "(no reply)";
+        }
+        return content;
+      }
+
+      const toolResults: OpenAI.Chat.ChatCompletionToolMessageParam[] = await Promise.all(
+        assistantMsg.tool_calls.map(async (toolCall) => {
+          let args: Record<string, unknown>;
+          try {
+            const parsed = JSON.parse(toolCall.function.arguments) as unknown;
+            if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+              throw new Error("Tool arguments must be an object");
+            }
+            args = parsed as Record<string, unknown>;
+          } catch (error) {
+            console.error(`[agent] invalid arguments for ${toolCall.function.name}`, error);
+            return {
+              role: "tool" as const,
+              tool_call_id: toolCall.id,
+              content: "Error: tool arguments were not valid JSON.",
+            };
+          }
+
+          try {
+            const result = await dispatchTool(toolCall.function.name, args, patientId);
+            return { role: "tool" as const, tool_call_id: toolCall.id, content: result };
+          } catch (error) {
+            console.error(`[agent] tool failed: ${toolCall.function.name}`, error);
+            return {
+              role: "tool" as const,
+              tool_call_id: toolCall.id,
+              content: "Error: tool failed.",
+            };
+          }
+        }),
+      );
+
+      messages.push(...toolResults);
+      rounds++;
+    }
+
+    const final = await client.chat.completions.create({
       model: MODEL,
       messages,
-      tools: TOOL_SCHEMAS,
-      tool_choice: "auto",
       max_tokens: 512,
       temperature: 0.6,
       top_p: 0.9,
@@ -61,50 +121,8 @@ export async function runAgent(
       top_k: 50,
     });
 
-    const choice = response.choices[0];
-    const assistantMsg = choice.message;
-    messages.push(assistantMsg);
-
-    if (choice.finish_reason !== "tool_calls" || !assistantMsg.tool_calls?.length) {
-      const content = assistantMsg.content ?? "";
-      const isInternalLeak = /no further actions|functions were called|required parameters|task (is )?complete|tool calls/i.test(content) || !content.trim();
-      if (isInternalLeak) {
-        messages.push({ role: "user", content: "Please reply directly to the patient in plain, warm English based on what you found." });
-        const forced = await client.chat.completions.create({ model: MODEL, messages, max_tokens: 512, temperature: 0.6 });
-        return { reply: forced.choices[0].message.content ?? "(no reply)", memoryOps: drainOps() };
-      }
-      return {
-        reply: content,
-        memoryOps: drainOps(),
-      };
-    }
-
-    // Dispatch all tool calls in this round
-    const toolResults: OpenAI.Chat.ChatCompletionToolMessageParam[] = await Promise.all(
-      assistantMsg.tool_calls.map(async (tc) => {
-        const args = JSON.parse(tc.function.arguments) as Record<string, unknown>;
-        const result = await dispatchTool(tc.function.name, args, patientId);
-        return { role: "tool" as const, tool_call_id: tc.id, content: result };
-      }),
-    );
-
-    messages.push(...toolResults);
-    rounds++;
-  }
-
-  // Forced final response after max rounds
-  const final = await client.chat.completions.create({
-    model: MODEL,
-    messages,
-    max_tokens: 512,
-    temperature: 0.6,
-    top_p: 0.9,
-    // @ts-expect-error Nebius-specific sampling param passed through extra body
-    top_k: 50,
+    return final.choices[0].message.content ?? "(no reply)";
   });
 
-  return {
-    reply: final.choices[0].message.content ?? "(no reply)",
-    memoryOps: drainOps(),
-  };
+  return { reply, memoryOps: ops };
 }
