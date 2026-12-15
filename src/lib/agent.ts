@@ -77,6 +77,13 @@ export async function runAgent(
 
       const toolResults: OpenAI.Chat.ChatCompletionToolMessageParam[] = await Promise.all(
         assistantMsg.tool_calls.map(async (toolCall) => {
+          if (toolCall.type !== "function") {
+            return {
+              role: "tool" as const,
+              tool_call_id: toolCall.id,
+              content: "Error: only function tools are supported.",
+            };
+          }
           let args: Record<string, unknown>;
           try {
             const parsed = JSON.parse(toolCall.function.arguments) as unknown;
