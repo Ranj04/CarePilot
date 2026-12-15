@@ -32,10 +32,20 @@ describe("POST /api/chat", () => {
   });
 
   it("rejects an oversized body", async () => {
-    const response = await POST(request(JSON.stringify({ message: "x".repeat(64 * 1024) })));
+    const response = await POST(request(JSON.stringify({ message: "x".repeat(256 * 1024) })));
 
     expect(response.status).toBe(413);
     expect((await response.json()).reply).toBe("Request body too large");
+  });
+
+  it("accepts 20 full-length history turns plus a message", async () => {
+    const history = Array.from({ length: 20 }, (_, index) => ({
+      role: index % 2 === 0 ? "user" : "assistant",
+      content: "y".repeat(4000),
+    }));
+    const response = await POST(request(JSON.stringify({ message: "x".repeat(2000), history })));
+
+    expect(response.status).toBe(200);
   });
 
   it("rejects an invalid patientId", async () => {

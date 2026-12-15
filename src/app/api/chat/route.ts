@@ -10,7 +10,8 @@ import {
   RequestBodyError,
 } from "@/lib/validate";
 
-const MAX_BODY_BYTES = 64 * 1024;
+// Fits 20 history turns of 4000 characters each plus the message.
+const MAX_BODY_BYTES = 256 * 1024;
 const GENERIC_UPSTREAM_ERROR = "Sorry, I couldn't reach the memory or model service. Please try again.";
 
 export async function POST(req: Request): Promise<NextResponse<ChatResponse>> {

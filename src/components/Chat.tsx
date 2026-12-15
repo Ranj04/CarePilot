@@ -56,9 +56,12 @@ export default function Chat({ patientId, onMemoryOps }: ChatProps) {
 
     try {
       // Send prior turns (excluding error bubbles) so the agent has context.
+      // Only the last 20 turns (4000 chars each) are used by the server, so
+      // trim here to keep long conversations under the request size cap.
       const history = messages
         .filter((m) => !m.isError)
-        .map((m) => ({ role: m.role, content: m.text }));
+        .slice(-20)
+        .map((m) => ({ role: m.role, content: m.text.slice(0, 4000) }));
       const payload: ChatRequest = { patientId, message: text, history };
       const res = await fetch("/api/chat", {
         method: "POST",

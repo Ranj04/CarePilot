@@ -89,7 +89,7 @@ The win is **relationships**, not rows. `Patient —TAKES→ Medication —MAY_C
 
 Limits (no auth, so these are the only guard rails):
 
-- Request bodies: 64 KB (512 KB for `/api/import-records`); malformed JSON or bad fields return 400, oversized bodies 413.
+- Request bodies: 256 KB for `/api/chat`, 64 KB for seed and init, 512 KB for `/api/import-records`; malformed JSON or bad fields return 400, oversized bodies 413.
 - `patientId`: 1 to 64 characters, no whitespace or control characters. `message`: 1 to 2000 characters. `history`: only `user`/`assistant` turns are kept, the last 20, each cut to 4000 characters.
 - FHIR import: at most 200 bundle entries.
 - Rate limits per client IP per minute: chat 20, seed 10, init 10, import 5. Over the limit returns 429 with `Retry-After`. The limiter is in memory, so it is per server instance and resets on restart.
