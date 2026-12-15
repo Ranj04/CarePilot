@@ -1,8 +1,8 @@
 import type { MemoryNode, RecalledChunk, GraphRelation } from "./types";
 import { traceOp } from "./trace";
 
-const BASE = (process.env.HYDRADB_BASE_URL ?? "https://api.hydradb.com").replace(/\/$/, "");
-const TENANT = process.env.HYDRADB_TENANT_ID ?? "default-tenant";
+const BASE = (process.env.HYDRADB_BASE_URL?.trim() || "https://api.hydradb.com").replace(/\/$/, "");
+const TENANT = process.env.HYDRADB_TENANT_ID?.trim() || "default-tenant";
 
 function authHeaders(): Record<string, string> {
   const key = process.env.HYDRADB_API_KEY?.trim();
