@@ -44,12 +44,14 @@ export default function Home() {
     setReady(false);
     (async () => {
       try {
-        await fetch("/api/seed", {
+        const res = await fetch("/api/seed", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ patientId }),
         });
-        seeded.current.add(patientId);
+        // Only remember success, so a failed or rate-limited seed is retried
+        // the next time this patient is opened.
+        if (res.ok) seeded.current.add(patientId);
       } catch {
         // If seeding fails, still let them chat — recall just comes back empty.
       } finally {
@@ -70,7 +72,10 @@ export default function Home() {
 
   // Create a brand-new, memoryless patient and start a live session for them.
   async function startNewSession(name: string) {
-    const slug = name.trim().toLowerCase().replace(/\s+/g, "-") || `user-${Date.now()}`;
+    // Match the server's patientId rule: 1-64 chars, no whitespace or control chars.
+    const slug =
+      name.trim().toLowerCase().replace(/\s+/g, "-").replace(/[\p{Cc}\p{Cf}]/gu, "").slice(0, 64) ||
+      `user-${Date.now()}`;
     seeded.current.add(slug); // don't run the roster seeder for a custom patient
     setShowNamePrompt(false);
     setNameInput("");
