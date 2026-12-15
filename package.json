@@ -15,7 +15,7 @@
     "demo:import": "tsx scripts/demo-import.ts"
   },
   "dependencies": {
-    "next": "^15.5.29",
+    "next": "^16.5.1",
     "openai": "^7.73.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"
